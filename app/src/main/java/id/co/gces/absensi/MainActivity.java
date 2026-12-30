@@ -139,6 +139,8 @@ public class MainActivity extends AppCompatActivity {
         ws.setSupportMultipleWindows(true);
         ws.setLoadWithOverviewMode(true);
         ws.setUseWideViewPort(true);
+        ws.setTextZoom(100);
+        ws.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.NORMAL);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
@@ -165,6 +167,20 @@ public class MainActivity extends AppCompatActivity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 loadingOverlay.setVisibility(View.GONE);
+                // Pengaman agar header tetap 1 baris di berbagai layar HP tanpa mengubah file PWA
+                view.evaluateJavascript(
+                        "(function(){" +
+                        "if(document.getElementById('gces-apk-header-fix')) return;" +
+                        "var s=document.createElement('style');" +
+                        "s.id='gces-apk-header-fix';" +
+                        "s.textContent=" +
+                        "'header > div:first-child, header > div:first-child > div:nth-child(2){min-width:0!important;}" +
+                        "header h1{white-space:nowrap!important;font-size:clamp(8px,2.3vw,10px)!important;letter-spacing:0.12em!important;}" +
+                        "header h2{white-space:nowrap!important;font-size:clamp(16px,4.6vw,21px)!important;letter-spacing:0.06em!important;}';" +
+                        "document.head.appendChild(s);" +
+                        "})();",
+                        null
+                );
             }
 
             @Override
@@ -276,7 +292,6 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-                // Jika klik tautan eksternal (Foto Google Drive / Google Maps), langsung buka di aplikasi luar
                 WebView.HitTestResult hit = view.getHitTestResult();
                 if (hit != null
                         && (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE
@@ -289,7 +304,6 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
 
-                // Untuk window.open("", "_blank") seperti Preview Laporan Bulanan PDF & Cetak Stiker QR
                 openPrintPreviewPopup(resultMsg);
                 return true;
             }
@@ -309,7 +323,6 @@ public class MainActivity extends AppCompatActivity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
 
-        // Top bar native dengan tombol Simpan PDF & Tutup
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setBackgroundColor(Color.parseColor("#0F172A"));
@@ -328,6 +341,7 @@ public class MainActivity extends AppCompatActivity {
         pws.setDomStorageEnabled(true);
         pws.setLoadWithOverviewMode(true);
         pws.setUseWideViewPort(true);
+        pws.setTextZoom(100);
         pws.setBuiltInZoomControls(true);
         pws.setDisplayZoomControls(false);
         pws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
