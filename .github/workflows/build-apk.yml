@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -23,6 +26,16 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Baca Versi dari app/build.gradle
+        id: ver
+        run: |
+          VER_CODE=$(grep -E '^[[:space:]]*versionCode[[:space:]]+[0-9]+' app/build.gradle | head -n1 | grep -oE '[0-9]+')
+          VER_NAME=$(grep -E '^[[:space:]]*versionName[[:space:]]+"[^"]+"' app/build.gradle | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "code=$VER_CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$VER_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER_NAME}-b${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Versi terdeteksi: v${VER_NAME} (Build ${VER_CODE})"
+
       - name: Build Android APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -31,10 +44,13 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > app/gces-release.jks
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/gces-release.jks
             export KEYSTORE_FILE="app/gces-release.jks"
+            echo "IS_RELEASE_SIGNED=true" >> "$GITHUB_ENV"
           else
             export KEYSTORE_FILE=""
+            echo "IS_RELEASE_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::KEYSTORE_BASE64 belum diisi, APK masih memakai kunci debug."
           fi
           gradle assembleRelease --no-daemon --stacktrace
 
@@ -42,15 +58,31 @@ jobs:
         run: |
           mkdir -p output-apk
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk output-apk/PT-GCES-Absensi-V16.3.apk
+            cp app/build/outputs/apk/release/app-release.apk output-apk/PT-GCES-Absensi.apk
           else
-            cp app/build/outputs/apk/release/app-release-unsigned.apk output-apk/PT-GCES-Absensi-V16.3.apk
+            cp app/build/outputs/apk/release/app-release-unsigned.apk output-apk/PT-GCES-Absensi.apk
           fi
           ls -lh output-apk/
 
       - name: Upload Artifact APK PT. GCES
         uses: actions/upload-artifact@v4
         with:
-          name: PT-GCES-Absensi-V16.3-APK
-          path: output-apk/PT-GCES-Absensi-V16.3.apk
+          name: PT-GCES-Absensi-V${{ steps.ver.outputs.name }}-Build${{ steps.ver.outputs.code }}-APK
+          path: output-apk/PT-GCES-Absensi.apk
           retention-days: 30
+
+      - name: Terbitkan ke GitHub Releases (Link Unduh Permanen)
+        if: env.IS_RELEASE_SIGNED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          TITLE="PT. GCES v${{ steps.ver.outputs.name }} (Build ${{ steps.ver.outputs.code }})"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" output-apk/PT-GCES-Absensi.apk --clobber
+          else
+            gh release create "$TAG" output-apk/PT-GCES-Absensi.apk \
+              --title "$TITLE" \
+              --notes "Rilis APK PT. GCES. Pasang langsung menimpa versi sebelumnya tanpa uninstall (selama memakai keystore yang sama)." \
+              --latest
+          fi
