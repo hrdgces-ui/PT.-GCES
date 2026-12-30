@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.location.Location;
@@ -49,14 +50,24 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
 
-    // URL PWA Resmi PT. GCES (tanpa mengubah satu huruf pun dari isi PWA)
     private static final String PWA_URL = "https://hrdgces-ui.github.io/gces-absensi/";
     private static final String PWA_HOST = "hrdgces-ui.github.io";
+    private static final String GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/hrdgces-ui/PT.-GCES/releases/latest";
+    private static final String DIRECT_APK_DOWNLOAD_URL = "https://github.com/hrdgces-ui/PT.-GCES/releases/latest/download/PT-GCES-Absensi.apk";
 
     private WebView mainWebView;
     private View loadingOverlay;
@@ -70,6 +81,7 @@ public class MainActivity extends AppCompatActivity {
     private LocationManager locationManager;
     private LocationListener mockCheckListener;
     private long lastBackPressTime = 0L;
+    private boolean updateCheckDone = false;
 
     private final ActivityResultLauncher<String[]> permissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
@@ -115,6 +127,7 @@ public class MainActivity extends AppCompatActivity {
         btnRetry.setOnClickListener(v -> {
             offlineOverlay.setVisibility(View.GONE);
             loadingOverlay.setVisibility(View.VISIBLE);
+            mainWebView.clearCache(true);
             mainWebView.loadUrl(PWA_URL);
         });
 
@@ -123,6 +136,93 @@ public class MainActivity extends AppCompatActivity {
         setupBackNavigation();
 
         mainWebView.loadUrl(PWA_URL);
+        checkForApkUpdate();
+    }
+
+    @SuppressWarnings("deprecation")
+    private long getInstalledVersionCode() {
+        try {
+            PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return pInfo.getLongVersionCode();
+            }
+            return pInfo.versionCode;
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private void checkForApkUpdate() {
+        if (updateCheckDone) return;
+        updateCheckDone = true;
+
+        final long currentCode = getInstalledVersionCode();
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(GITHUB_LATEST_RELEASE_API);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "PT-GCES-Android-App");
+
+                if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) return;
+
+                BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
+                }
+                reader.close();
+
+                JSONObject json = new JSONObject(sb.toString());
+                String tagName = json.optString("tag_name", "").trim();
+                String releaseName = json.optString("name", tagName).trim();
+
+                Matcher matcher = Pattern.compile("b(\\d+)$").matcher(tagName);
+                if (!matcher.find()) return;
+                long remoteCode = Long.parseLong(matcher.group(1));
+
+                if (remoteCode <= currentCode) return;
+
+                String downloadUrl = DIRECT_APK_DOWNLOAD_URL;
+                JSONArray assets = json.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject asset = assets.optJSONObject(i);
+                        if (asset == null) continue;
+                        String assetName = asset.optString("name", "");
+                        if (assetName.toLowerCase().endsWith(".apk")) {
+                            String dl = asset.optString("browser_download_url", "");
+                            if (!dl.isEmpty()) {
+                                downloadUrl = dl;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                final String finalUrl = downloadUrl;
+                final String finalTitle = releaseName.isEmpty() ? tagName : releaseName;
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Update Aplikasi Tersedia")
+                            .setMessage("Tersedia versi terbaru: " + finalTitle +
+                                    "\n\nTekan Update Sekarang untuk mengunduh dan langsung memperbarui aplikasi (tidak perlu uninstall atau login ulang).")
+                            .setPositiveButton("Update Sekarang", (d, w) -> openExternalUri(Uri.parse(finalUrl)))
+                            .setNegativeButton("Nanti", null)
+                            .show();
+                });
+            } catch (Exception ignored) {
+                // Diam bila sedang offline atau batas API tercapai
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -167,7 +267,6 @@ public class MainActivity extends AppCompatActivity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 loadingOverlay.setVisibility(View.GONE);
-                // Pengaman agar header tetap 1 baris di berbagai layar HP tanpa mengubah file PWA
                 view.evaluateJavascript(
                         "(function(){" +
                         "if(document.getElementById('gces-apk-header-fix')) return;" +
@@ -321,18 +420,19 @@ public class MainActivity extends AppCompatActivity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(Color.parseColor("#181A1F"));
 
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setBackgroundColor(Color.parseColor("#0F172A"));
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        topBar.setPadding(dp(10), dp(5), dp(10), dp(5));
 
         TextView titleView = new TextView(this);
-        titleView.setText("Pratinjau Cetak / PDF");
+        titleView.setText("Pratinjau Cetak");
         titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(14f);
+        titleView.setTextSize(13f);
+        titleView.setSingleLine(true);
         titleView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         WebView popupWebView = new WebView(this);
@@ -342,30 +442,44 @@ public class MainActivity extends AppCompatActivity {
         pws.setLoadWithOverviewMode(true);
         pws.setUseWideViewPort(true);
         pws.setTextZoom(100);
+        pws.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.NORMAL);
         pws.setBuiltInZoomControls(true);
         pws.setDisplayZoomControls(false);
         pws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         CookieManager.getInstance().setAcceptThirdPartyCookies(popupWebView, true);
 
-        popupWebView.addJavascriptInterface(new PrintBridge(popupWebView), "AndroidPrintBridge");
+        popupWebView.addJavascriptInterface(new PrintBridge(popupWebView, dialog), "AndroidPrintBridge");
 
         Button btnPrint = new Button(this);
         btnPrint.setText("Simpan PDF");
         btnPrint.setAllCaps(false);
+        btnPrint.setTextSize(12f);
         btnPrint.setTextColor(Color.WHITE);
         btnPrint.setBackgroundColor(Color.parseColor("#059669"));
-        btnPrint.setPadding(dp(12), dp(4), dp(12), dp(4));
-        btnPrint.setOnClickListener(v -> printWebView(popupWebView));
+        btnPrint.setMinHeight(0);
+        btnPrint.setMinimumHeight(0);
+        btnPrint.setPadding(dp(10), dp(5), dp(10), dp(5));
+        btnPrint.setOnClickListener(v -> popupWebView.evaluateJavascript(
+                "(function(){ if(typeof window.__gcesTriggerPrint==='function'){ window.__gcesTriggerPrint(); return 'dialog'; } return 'direct'; })()",
+                res -> {
+                    if (res == null || !res.contains("dialog")) {
+                        printWebViewWithOptions(popupWebView, "A4", "portrait", 10);
+                    }
+                }
+        ));
 
         Button btnClose = new Button(this);
         btnClose.setText("Tutup");
         btnClose.setAllCaps(false);
+        btnClose.setTextSize(12f);
         btnClose.setTextColor(Color.WHITE);
         btnClose.setBackgroundColor(Color.parseColor("#334155"));
-        btnClose.setPadding(dp(12), dp(4), dp(12), dp(4));
+        btnClose.setMinHeight(0);
+        btnClose.setMinimumHeight(0);
+        btnClose.setPadding(dp(10), dp(5), dp(10), dp(5));
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        closeLp.leftMargin = dp(8);
+        closeLp.leftMargin = dp(6);
         btnClose.setLayoutParams(closeLp);
         btnClose.setOnClickListener(v -> dialog.dismiss());
 
@@ -385,7 +499,10 @@ public class MainActivity extends AppCompatActivity {
         });
 
         final String printHookJs =
-                "(function(){ window.print = function(){ if(window.AndroidPrintBridge){ AndroidPrintBridge.printPage(); } }; })();";
+                "(function(){" +
+                "window.print=function(){if(window.AndroidPrintBridge){AndroidPrintBridge.printPage();}};" +
+                "window.close=function(){if(window.AndroidPrintBridge){AndroidPrintBridge.closePreview();}};" +
+                "})();";
 
         popupWebView.setWebViewClient(new WebViewClient() {
             @Override
@@ -433,18 +550,34 @@ public class MainActivity extends AppCompatActivity {
 
     private class PrintBridge {
         private final WebView targetWebView;
+        private final Dialog ownerDialog;
 
-        PrintBridge(WebView targetWebView) {
+        PrintBridge(WebView targetWebView, Dialog ownerDialog) {
             this.targetWebView = targetWebView;
+            this.ownerDialog = ownerDialog;
         }
 
         @JavascriptInterface
         public void printPage() {
-            runOnUiThread(() -> printWebView(targetWebView));
+            runOnUiThread(() -> printWebViewWithOptions(targetWebView, "A4", "portrait", 10));
+        }
+
+        @JavascriptInterface
+        public void printPageWithOptions(String paperSize, String orientation, int marginMm) {
+            runOnUiThread(() -> printWebViewWithOptions(targetWebView, paperSize, orientation, marginMm));
+        }
+
+        @JavascriptInterface
+        public void closePreview() {
+            runOnUiThread(() -> {
+                if (ownerDialog != null && ownerDialog.isShowing()) {
+                    ownerDialog.dismiss();
+                }
+            });
         }
     }
 
-    private void printWebView(WebView webView) {
+    private void printWebViewWithOptions(WebView webView, String paperSize, String orientation, int marginMm) {
         try {
             PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
             if (printManager == null) {
@@ -456,9 +589,26 @@ public class MainActivity extends AppCompatActivity {
                 title = "Laporan_PT_GCES";
             }
             String safeJobName = title.replaceAll("[^a-zA-Z0-9._ -]", "_");
+
+            PrintAttributes.MediaSize mediaSize;
+            String ps = paperSize != null ? paperSize.trim().toUpperCase() : "A4";
+            if ("F4".equals(ps)) {
+                mediaSize = new PrintAttributes.MediaSize("ID_F4_FOLIO", "F4 / Folio", 8465, 12992);
+            } else if ("LETTER".equals(ps)) {
+                mediaSize = PrintAttributes.MediaSize.NA_LETTER;
+            } else {
+                mediaSize = PrintAttributes.MediaSize.ISO_A4;
+            }
+
+            if (orientation != null && "landscape".equalsIgnoreCase(orientation.trim())) {
+                mediaSize = mediaSize.asLandscape();
+            } else {
+                mediaSize = mediaSize.asPortrait();
+            }
+
             PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter(safeJobName);
             PrintAttributes attrs = new PrintAttributes.Builder()
-                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .setMediaSize(mediaSize)
                     .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                     .build();
             printManager.print(safeJobName, adapter, attrs);
@@ -495,7 +645,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Pengaman Anti-Fake GPS (Native Android Mock Location Check)
     @SuppressLint("MissingPermission")
     private void startMockLocationGuard() {
         boolean fineOk = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
