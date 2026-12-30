@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PTGCES" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">@color/gces_dark</item>
+        <item name="colorPrimaryDark">@color/gces_dark</item>
+        <item name="colorAccent">@color/gces_emerald</item>
+        <item name="android:statusBarColor">@color/gces_dark</item>
+        <item name="android:navigationBarColor">@color/gces_dark</item>
+    </style>
+</resources>
